@@ -1,15 +1,21 @@
 
-name: Build Wear OS APK
+name: BilekWeb - Wear OS APK Oluştur
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
+    name: Android APK Derle
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Depoyu indir
@@ -23,11 +29,55 @@ jobs:
 
       - name: Android SDK kur
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
 
-      - name: Android paketlerini kur
+      - name: Android SDK paketlerini yükle
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "platforms;android-35" \
+            "platforms;android-36" \
+            "build-tools;34.0.0" \
+            "build-tools;35.0.0" \
+            "build-tools;36.0.0"
+
+      - name: Android projesini bul ve ZIP dosyasını çıkar
+        shell: bash
+        run: |
+          mkdir -p extracted
+
+          PROJECT_FILE=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path './.git/*' | head -n 1)
+
+          if [ -z "$PROJECT_FILE" ]; then
+            ZIP_FILE=$(find . -type f -iname '*.zip' \
+              -not -path './.git/*' | head -n 1)
+
+            if [ -z "$ZIP_FILE" ]; then
+              echo "HATA: Android projesi veya ZIP bulunamadı."
+              exit 1
+            fi
+
+            echo "ZIP çıkarılıyor: $ZIP_FILE"
+            unzip -q "$ZIP_FILE" -d extracted
+
+            PROJECT_FILE=$(find extracted -type f \
+              \( -name settings.gradle -o -name settings.gradle.kts \) \
+              | head -n 1)
+          fi
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "HATA: Gradle settings dosyası bulunamadı."
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Android projesi: $PROJECT_DIR"
 
       - name: Gradle 8.9 kur
         uses: gradle/actions/setup-gradle@v4
@@ -35,13 +85,29 @@ jobs:
           gradle-version: '8.9'
 
       - name: Wear OS APK derle
-        working-directory: wearos-project
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: APK dosyasını bul
+        shell: bash
+        run: |
+          APK=$(find "$PROJECT_DIR" -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "HATA: APK dosyası oluşturulamadı."
+            exit 1
+          fi
+
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+          echo "APK hazır: $APK"
 
       - name: APK dosyasını yükle
         uses: actions/upload-artifact@v4
         with:
           name: BilekWeb-GalaxyWatch7-APK
-          path: wearos-project/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
