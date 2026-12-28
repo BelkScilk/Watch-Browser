@@ -1,0 +1,95 @@
+name: Build Natural Turkish Reader APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack project zip if needed
+        run: |
+          if [ ! -f "settings.gradle.kts" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Extracting $ZIP_FILE..."
+              unzip -o "$ZIP_FILE" -x ".github/*" -d .
+            fi
+          fi
+          if [ ! -f "settings.gradle.kts" ]; then
+            SUBDIR=$(find . -maxdepth 3 -name "settings.gradle.kts" -exec dirname {} \; | head -n 1)
+            if [ -n "$SUBDIR" ] && [ "$SUBDIR" != "." ]; then
+              cp -r "$SUBDIR"/. .
+            fi
+          fi
+          test -f "settings.gradle.kts" || (echo "HATA: settings.gradle.kts bulunamadi!" && exit 1)
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Download Sherpa-ONNX Android AAR
+        run: |
+          mkdir -p app/libs
+          curl -fSL -o app/libs/sherpa-onnx-2.0.3.aar \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-2.0.3.aar
+
+      - name: Download Turkish Piper TTS Model
+        run: |
+          mkdir -p app/src/main/assets/tts/tr_piper
+          curl -fSL -o vits-piper-tr_TR-fettah-medium.tar.bz2 \
+            https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fettah-medium.tar.bz2
+          tar -xf vits-piper-tr_TR-fettah-medium.tar.bz2
+          find vits-piper-tr_TR-fettah-medium -maxdepth 2 -name "*.onnx" -exec cp {} app/src/main/assets/tts/tr_piper/model.onnx \;
+          cp vits-piper-tr_TR-fettah-medium/tokens.txt app/src/main/assets/tts/tr_piper/tokens.txt
+          cp -r vits-piper-tr_TR-fettah-medium/espeak-ng-data app/src/main/assets/tts/tr_piper/espeak-ng-data
+          rm -rf vits-piper-tr_TR-fettah-medium vits-piper-tr_TR-fettah-medium.tar.bz2
+
+      - name: Generate Default Micro-Breath PCM Samples
+        run: |
+          mkdir -p app/src/main/assets/breaths
+          python3 - << 'EOF'
+          import math, random, struct
+
+          sr = 22050
+          for idx, dur_ms in enumerate([210, 260], start=1):
+              n = int(sr * dur_ms / 1000)
+              prev = 0.0
+              samples = []
+              for i in range(n):
+                  t = i / n
+                  env = math.sin(math.pi * t) ** 1.6
+                  white = random.uniform(-1.0, 1.0)
+                  prev = 0.85 * prev + 0.15 * white
+                  val = int(max(-32767, min(32767, prev * env * 12000)))
+                  samples.append(struct.pack('<h', val))
+              with open(f'app/src/main/assets/breaths/breath_{idx}.pcm', 'wb') as f:
+                  f.write(b''.join(samples))
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: natural-turkish-reader-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
