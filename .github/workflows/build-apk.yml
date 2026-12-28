@@ -1,16 +1,15 @@
+
 name: Build Wear OS APK
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     steps:
       - name: Depoyu indir
@@ -22,36 +21,27 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK kur (manuel)
-        run: |
-          mkdir -p $HOME/android-sdk/cmdline-tools
-          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
-          unzip -q /tmp/cmdline-tools.zip -d $HOME/android-sdk/cmdline-tools
-          mv $HOME/android-sdk/cmdline-tools/cmdline-tools $HOME/android-sdk/cmdline-tools/latest
-          echo "ANDROID_HOME=$HOME/android-sdk" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$HOME/android-sdk" >> $GITHUB_ENV
-          echo "$HOME/android-sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$HOME/android-sdk/platform-tools" >> $GITHUB_PATH
+      - name: Android SDK kur
+        uses: android-actions/setup-android@v3
 
-      - name: Android lisanslarını kabul et ve paketleri kur
+      - name: Android paketlerini kur
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
+          yes | sdkmanager --licenses || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
-      - name: Gradle wrapper oluştur
-        run: |
-          curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
-          unzip -q /tmp/gradle.zip -d $HOME
-          $HOME/gradle-8.9/bin/gradle wrapper --gradle-version 8.9
-          chmod +x gradlew
+      - name: Gradle 8.9 kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-      - name: Wear OS Debug APK derle
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+      - name: Wear OS APK derle
+        working-directory: wearos-project
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: APK dosyasını artifact olarak yükle
+      - name: APK dosyasını yükle
         uses: actions/upload-artifact@v4
         with:
           name: BilekWeb-GalaxyWatch7-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: wearos-project/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
